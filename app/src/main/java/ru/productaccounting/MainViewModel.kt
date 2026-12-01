@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ import ru.productaccounting.data.PaymentMethod
 import ru.productaccounting.data.Product
 import ru.productaccounting.data.ReceiptDocument
 import ru.productaccounting.data.ReceiptItem
+import ru.productaccounting.data.StockBalance
 import ru.productaccounting.data.TransferFile
 import ru.productaccounting.data.TransferSection
 import ru.productaccounting.report.ExpenseReportLine
@@ -41,6 +43,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val menuPositions = dao.observeMenuPositions().stateIn(viewModelScope, sharing, emptyList())
     val receiptDocuments = dao.observeReceiptDocuments().stateIn(viewModelScope, sharing, emptyList())
     val expenseDocuments = dao.observeExpenseDocuments().stateIn(viewModelScope, sharing, emptyList())
+    val stockBalances = dao.observeStockMovements()
+        .map { movements ->
+            movements.groupBy { it.productId }.mapNotNull { (productId, rows) ->
+                val quantity = rows.fold(BigDecimal.ZERO) { balance, row ->
+                    balance + row.quantity.replace(',', '.').toBigDecimal() * row.direction.toBigDecimal()
+                }
+                if (quantity <= BigDecimal.ZERO) null else StockBalance(
+                    productId = productId,
+                    productName = rows.first().productName,
+                    unit = rows.first().unit,
+                    quantity = quantity.stripTrailingZeros().toPlainString(),
+                )
+            }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.productName })
+        }
+        .stateIn(viewModelScope, sharing, emptyList())
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val messages = _messages.asSharedFlow()

@@ -127,3 +127,19 @@ data class ReceiptDocumentSummary(val id: Long, val guid: String, val date: Stri
 data class ExpenseDocumentSummary(val id: Long, val guid: String, val date: String, val itemCount: Int)
 data class ReceiptBatchBalance(val receiptItemId: Long, val quantity: String, val allocated: String?)
 data class ExpenseAllocationCost(val quantity: String, val unitPriceMinor: Long)
+
+/** A single stock-changing row. Quantities stay as text so balances can be calculated exactly. */
+data class StockMovement(
+    val productId: Long,
+    val productName: String,
+    val unit: String,
+    val quantity: String,
+    val direction: Int,
+)
+
+data class StockBalance(
+    val productId: Long,
+    val productName: String,
+    val unit: String,
+    val quantity: String,
+)

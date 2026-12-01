@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.SouthWest
+import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -90,6 +91,7 @@ private enum class ReceiptPriceSource { UNIT, TOTAL }
 
 private val destinations = listOf(
     Destination("products", "Товары", Icons.Default.Inventory2),
+    Destination("stocks", "Остатки", Icons.Default.Warehouse),
     Destination("receipts", "Приход", Icons.Default.SouthWest),
     Destination("expenses", "Расход", Icons.Default.NorthEast),
     Destination("menu", "Меню", Icons.AutoMirrored.Filled.MenuBook),
@@ -136,11 +138,13 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
             TopAppBar(
                 title = { Text(destinations.first { it.route == currentRoute }.title) },
                 actions = {
-                    IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/json", "text/plain")) }) {
-                        Icon(Icons.Default.FileDownload, contentDescription = "Импорт")
-                    }
-                    IconButton(onClick = { exportEntries = currentEntries() }) {
-                        Icon(Icons.Default.FileUpload, contentDescription = "Экспорт")
+                    if (currentRoute != "stocks") {
+                        IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/json", "text/plain")) }) {
+                            Icon(Icons.Default.FileDownload, contentDescription = "Импорт")
+                        }
+                        IconButton(onClick = { exportEntries = currentEntries() }) {
+                            Icon(Icons.Default.FileUpload, contentDescription = "Экспорт")
+                        }
                     }
                 },
             )
@@ -167,6 +171,7 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
     ) { padding ->
         NavHost(navController, startDestination = "products", Modifier.padding(padding)) {
             composable("products") { ProductsScreen(viewModel) }
+            composable("stocks") { StocksScreen(viewModel) }
             composable("receipts") { ReceiptsScreen(viewModel) }
             composable("expenses") { ExpensesScreen(viewModel) }
             composable("menu") { MenuScreen(viewModel) }
@@ -191,6 +196,22 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
             onDismiss = viewModel::dismissImport,
             onConfirm = viewModel::applyImport,
         )
+    }
+}
+
+@Composable
+private fun StocksScreen(vm: MainViewModel) {
+    val balances by vm.stockBalances.collectAsStateWithLifecycle()
+    EntityList(
+        emptyText = if (balances.isEmpty()) "Нет товаров с остатками" else null,
+        floatingAction = {},
+    ) {
+        items(balances, key = { it.productId }) { balance ->
+            ListCard(
+                title = balance.productName,
+                subtitle = "${balance.quantity} ${balance.unit}",
+            )
+        }
     }
 }
 

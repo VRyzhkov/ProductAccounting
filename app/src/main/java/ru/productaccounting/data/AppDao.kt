@@ -45,6 +45,17 @@ abstract class AppDao {
     @Query("SELECT * FROM products ORDER BY id")
     abstract fun observeProducts(): Flow<List<Product>>
 
+    @Query("""
+        SELECT p.id AS productId, p.name AS productName, p.unit, r.quantity, 1 AS direction
+        FROM receipt_items r
+        JOIN products p ON p.id = r.productId
+        UNION ALL
+        SELECT p.id AS productId, p.name AS productName, p.unit, a.quantity, -1 AS direction
+        FROM expense_allocations a
+        JOIN products p ON p.id = a.productId
+    """)
+    abstract fun observeStockMovements(): Flow<List<StockMovement>>
+
     @Insert
     abstract suspend fun insertProduct(product: Product): Long
 
