@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -113,6 +114,7 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     var exportEntries by remember { mutableStateOf<List<TransferEntry>?>(null) }
     var exportSelection by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var clearRoute by remember { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.loadImport(uri, currentRoute)
     }
@@ -144,6 +146,11 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
                         }
                         IconButton(onClick = { exportEntries = currentEntries() }) {
                             Icon(Icons.Default.FileUpload, contentDescription = "Экспорт")
+                        }
+                        if (currentRoute == "receipts" || currentRoute == "expenses") {
+                            IconButton(onClick = { clearRoute = currentRoute }) {
+                                Icon(Icons.Default.DeleteForever, contentDescription = "Очистить данные")
+                            }
                         }
                     }
                 },
@@ -195,6 +202,31 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
             entries = file.entries,
             onDismiss = viewModel::dismissImport,
             onConfirm = viewModel::applyImport,
+        )
+    }
+    clearRoute?.let { route ->
+        val isReceipts = route == "receipts"
+        AlertDialog(
+            onDismissRequest = { clearRoute = null },
+            title = { Text(if (isReceipts) "Удалить все приходы?" else "Удалить все расходы?") },
+            text = {
+                Text(
+                    if (isReceipts) {
+                        "Все документы и строки прихода будут удалены. Связанные с партиями распределения расходов также будут удалены. Это действие нельзя отменить."
+                    } else {
+                        "Все документы и строки расхода будут удалены. Остатки товаров будут пересчитаны. Это действие нельзя отменить."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (isReceipts) viewModel.clearReceipts() else viewModel.clearExpenses()
+                    clearRoute = null
+                }) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearRoute = null }) { Text("Отмена") }
+            },
         )
     }
 }

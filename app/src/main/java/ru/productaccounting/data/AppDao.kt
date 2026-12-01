@@ -22,6 +22,22 @@ abstract class AppDao {
     @Query("SELECT * FROM expense_items") abstract suspend fun allExpenseItems(): List<ExpenseItem>
     @Query("SELECT * FROM expense_allocations") abstract suspend fun allExpenseAllocations(): List<ExpenseAllocation>
 
+    @Query("DELETE FROM expense_documents")
+    abstract suspend fun deleteAllExpenseDocuments()
+
+    @Query("DELETE FROM expense_allocations")
+    abstract suspend fun deleteAllExpenseAllocations()
+
+    @Query("DELETE FROM receipt_documents")
+    abstract suspend fun deleteAllReceiptDocuments()
+
+    @Transaction
+    open suspend fun clearAllReceipts() {
+        // Receipt batches are referenced by FIFO allocations with RESTRICT deletion.
+        deleteAllExpenseAllocations()
+        deleteAllReceiptDocuments()
+    }
+
     @Query("SELECT * FROM products WHERE guid = :guid") abstract suspend fun productByGuid(guid: String): Product?
     @Query("SELECT * FROM payment_methods WHERE guid = :guid") abstract suspend fun paymentByGuid(guid: String): PaymentMethod?
     @Query("SELECT * FROM receipt_documents WHERE guid = :guid") abstract suspend fun receiptDocumentByGuid(guid: String): ReceiptDocument?

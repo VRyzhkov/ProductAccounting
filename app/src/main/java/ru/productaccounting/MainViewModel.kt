@@ -140,6 +140,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun expenseItems(documentId: Long) = dao.observeExpenseItems(documentId)
     fun ingredients(menuId: Long) = dao.observeIngredients(menuId)
 
+    fun clearReceipts() = launchAction("Все приходы удалены") {
+        dao.clearAllReceipts()
+    }
+
+    fun clearExpenses() = launchAction("Все расходы удалены") {
+        dao.deleteAllExpenseDocuments()
+    }
+
     fun addProduct(name: String, unit: String) = launchAction("Товар добавлен") {
         require(name.isNotBlank()) { "Укажите название товара" }
         require(unit.isNotBlank()) { "Укажите единицу измерения" }
