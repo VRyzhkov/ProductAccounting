@@ -55,11 +55,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +90,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private data class Destination(val route: String, val title: String, val icon: ImageVector)
+private data class FabAction(val contentDescription: String, val onClick: () -> Unit)
 private enum class ReceiptPriceSource { UNIT, TOTAL }
 
 private val destinations = listOf(
@@ -106,6 +109,8 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: destinations.first().route
     val snackbar = remember { SnackbarHostState() }
+    var fabAction by remember { mutableStateOf<FabAction?>(null) }
+    val onFabChange: (FabAction?) -> Unit = remember { { fabAction = it } }
     val products by viewModel.products.collectAsStateWithLifecycle()
     val payments by viewModel.paymentMethods.collectAsStateWithLifecycle()
     val receiptDocuments by viewModel.receiptDocuments.collectAsStateWithLifecycle()
@@ -157,6 +162,13 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            fabAction?.let { action ->
+                FloatingActionButton(onClick = action.onClick) {
+                    Icon(Icons.Default.Add, action.contentDescription)
+                }
+            }
+        },
         bottomBar = {
             NavigationBar {
                 destinations.forEach { destination ->
@@ -177,12 +189,12 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
         },
     ) { padding ->
         NavHost(navController, startDestination = "products", Modifier.padding(padding)) {
-            composable("products") { ProductsScreen(viewModel) }
-            composable("stocks") { StocksScreen(viewModel) }
-            composable("receipts") { ReceiptsScreen(viewModel) }
-            composable("expenses") { ExpensesScreen(viewModel) }
-            composable("menu") { MenuScreen(viewModel) }
-            composable("payments") { PaymentsScreen(viewModel) }
+            composable("products") { ProductsScreen(viewModel, onFabChange) }
+            composable("stocks") { StocksScreen(viewModel, onFabChange) }
+            composable("receipts") { ReceiptsScreen(viewModel, onFabChange) }
+            composable("expenses") { ExpensesScreen(viewModel, onFabChange) }
+            composable("menu") { MenuScreen(viewModel, onFabChange) }
+            composable("payments") { PaymentsScreen(viewModel, onFabChange) }
         }
     }
     exportEntries?.let { entries ->
@@ -232,11 +244,11 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun StocksScreen(vm: MainViewModel) {
+private fun StocksScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
     val balances by vm.stockBalances.collectAsStateWithLifecycle()
+    RegisterFab(onFabChange)
     EntityList(
         emptyText = if (balances.isEmpty()) "Нет товаров с остатками" else null,
-        floatingAction = {},
     ) {
         items(balances, key = { it.productId }) { balance ->
             ListCard(
@@ -295,17 +307,17 @@ private fun TransferSelectionDialog(
 }
 
 @Composable
-private fun ProductsScreen(vm: MainViewModel) {
+private fun ProductsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
     val products by vm.products.collectAsStateWithLifecycle()
     var showDialog by remember { mutableStateOf(false) }
     var editedProduct by remember { mutableStateOf<Product?>(null) }
+    RegisterFab(onFabChange, contentDescription = "Добавить") {
+        editedProduct = null
+        showDialog = true
+    }
     EntityList(
         emptyText = null,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        floatingAction = { FloatingActionButton(onClick = {
-            editedProduct = null
-            showDialog = true
-        }) { Icon(Icons.Default.Add, "Добавить") } },
     ) {
         val sortedProducts = products.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         items(sortedProducts, key = { it.id }) { product ->
@@ -332,13 +344,16 @@ private fun ProductsScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun PaymentsScreen(vm: MainViewModel) {
+private fun PaymentsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
     val methods by vm.paymentMethods.collectAsStateWithLifecycle()
     var showDialog by remember { mutableStateOf(false) }
     var editedMethod by remember { mutableStateOf<PaymentMethod?>(null) }
+    RegisterFab(onFabChange, contentDescription = "Добавить") {
+        editedMethod = null
+        showDialog = true
+    }
     EntityList(
         emptyText = null,
-        floatingAction = { FloatingActionButton(onClick = { editedMethod = null; showDialog = true }) { Icon(Icons.Default.Add, "Добавить") } },
     ) {
         val sortedMethods = methods.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         items(sortedMethods, key = { it.id }) { method ->
@@ -360,7 +375,7 @@ private fun PaymentsScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun ReceiptsScreen(vm: MainViewModel) {
+private fun ReceiptsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
     val documents by vm.receiptDocuments.collectAsStateWithLifecycle()
     val products by vm.products.collectAsStateWithLifecycle()
     var selectedId by remember { mutableLongStateOf(0) }
@@ -377,6 +392,7 @@ private fun ReceiptsScreen(vm: MainViewModel) {
         onCreate = vm::createReceiptDocument,
         addEnabled = selectedId != 0L && products.isNotEmpty(),
         onAddLine = { editedLine = null; showLineDialog = true },
+        onFabChange = onFabChange,
     ) {
         lines.forEach { line ->
             val product = products.firstOrNull { it.id == line.productId }
@@ -398,7 +414,7 @@ private fun ReceiptsScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun MenuScreen(vm: MainViewModel) {
+private fun MenuScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
     val positions by vm.menuPositions.collectAsStateWithLifecycle()
     val products by vm.products.collectAsStateWithLifecycle()
     var selectedId by remember { mutableLongStateOf(0) }
@@ -409,49 +425,46 @@ private fun MenuScreen(vm: MainViewModel) {
     val ingredientFlow = remember(selectedId) { if (selectedId == 0L) flowOf(emptyList()) else vm.ingredients(selectedId) }
     val ingredients by ingredientFlow.collectAsStateWithLifecycle(emptyList())
 
-    Scaffold(
-        floatingActionButton = {
-            if (selectedId == 0L || products.isNotEmpty()) {
-                FloatingActionButton(onClick = {
-                    if (selectedId == 0L) {
-                        editedPosition = null
-                        showPositionDialog = true
-                    } else {
-                        showIngredientDialog = true
-                    }
-                }) { Icon(Icons.Default.Add, if (selectedId == 0L) "Добавить позицию" else "Добавить товар") }
-            }
-        },
-    ) { padding ->
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-        ) {
-            val sortedPositions = positions.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-            items(sortedPositions, key = { "menu-${it.id}" }) { position ->
-                MenuPositionCard(
-                    position = position,
-                    expanded = position.id == selectedId,
-                    onToggle = { selectedId = if (selectedId == position.id) 0 else position.id },
-                    onEdit = { editedPosition = position; showPositionDialog = true },
-                    onDelete = { positionToDelete = position },
-                )
-                if (position.id == selectedId) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(start = 12.dp, top = 8.dp),
-                    ) {
-                        ingredients.groupBy { it.choiceGroup }.values.forEach { group ->
-                            val names = group.joinToString(" / ") { ingredient ->
-                                products.firstOrNull { it.id == ingredient.productId }?.name ?: "Товар №${ingredient.productId}"
-                            }
-                            val amounts = group.joinToString(" / ") { ingredient ->
-                                val product = products.firstOrNull { it.id == ingredient.productId }
-                                "${ingredient.quantity} ${product?.unit.orEmpty()}"
-                            }
-                            ListCard(names, amounts)
+    RegisterFab(
+        onFabChange = onFabChange,
+        visible = selectedId == 0L || products.isNotEmpty(),
+        contentDescription = if (selectedId == 0L) "Добавить позицию" else "Добавить товар",
+    ) {
+        if (selectedId == 0L) {
+            editedPosition = null
+            showPositionDialog = true
+        } else {
+            showIngredientDialog = true
+        }
+    }
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        val sortedPositions = positions.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        items(sortedPositions, key = { "menu-${it.id}" }) { position ->
+            MenuPositionCard(
+                position = position,
+                expanded = position.id == selectedId,
+                onToggle = { selectedId = if (selectedId == position.id) 0 else position.id },
+                onEdit = { editedPosition = position; showPositionDialog = true },
+                onDelete = { positionToDelete = position },
+            )
+            if (position.id == selectedId) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(start = 12.dp, top = 8.dp),
+                ) {
+                    ingredients.groupBy { it.choiceGroup }.values.forEach { group ->
+                        val names = group.joinToString(" / ") { ingredient ->
+                            products.firstOrNull { it.id == ingredient.productId }?.name ?: "Товар №${ingredient.productId}"
                         }
+                        val amounts = group.joinToString(" / ") { ingredient ->
+                            val product = products.firstOrNull { it.id == ingredient.productId }
+                            "${ingredient.quantity} ${product?.unit.orEmpty()}"
+                        }
+                        ListCard(names, amounts)
                     }
                 }
             }
@@ -494,7 +507,7 @@ private fun MenuScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun ExpensesScreen(vm: MainViewModel) {
+private fun ExpensesScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
     val documents by vm.expenseDocuments.collectAsStateWithLifecycle()
     val positions by vm.menuPositions.collectAsStateWithLifecycle()
     val methods by vm.paymentMethods.collectAsStateWithLifecycle()
@@ -518,6 +531,7 @@ private fun ExpensesScreen(vm: MainViewModel) {
         onCreate = vm::createExpenseDocument,
         addEnabled = selectedId != 0L && positions.isNotEmpty() && methods.isNotEmpty(),
         onAddLine = { editedLine = null; showLineDialog = true },
+        onFabChange = onFabChange,
         onReport = { documentId ->
             reportDocumentId = documentId
             reportLauncher.launch("expense-report.pdf")
@@ -544,19 +558,16 @@ private fun ExpensesScreen(vm: MainViewModel) {
 @Composable
 private fun EntityList(
     emptyText: String?,
-    floatingAction: @Composable () -> Unit,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    Scaffold(floatingActionButton = floatingAction) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (emptyText != null) item { Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            content()
-        }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (emptyText != null) item { Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        content()
     }
 }
 
@@ -569,23 +580,21 @@ private fun DocumentScreen(
     onCreate: () -> Unit,
     addEnabled: Boolean,
     onAddLine: () -> Unit,
+    onFabChange: (FabAction?) -> Unit,
     onReport: ((Long) -> Unit)? = null,
     lines: @Composable () -> Unit,
 ) {
-    Scaffold(
-        floatingActionButton = {
-            if (selectedId == 0L || addEnabled) {
-                FloatingActionButton(onClick = if (selectedId == 0L) onCreate else onAddLine) {
-                    Icon(Icons.Default.Add, if (selectedId == 0L) "Добавить дату" else "Добавить запись")
-                }
-            }
-        },
-    ) { padding ->
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-        ) {
+    RegisterFab(
+        onFabChange = onFabChange,
+        visible = selectedId == 0L || addEnabled,
+        contentDescription = if (selectedId == 0L) "Добавить дату" else "Добавить запись",
+        onClick = if (selectedId == 0L) onCreate else onAddLine,
+    )
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+    ) {
             if (documents.isEmpty()) item { Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(documents, key = { "doc-${it.first}" }) { document ->
                 val reportAction: (@Composable () -> Unit)? = onReport?.let { report ->
@@ -609,7 +618,21 @@ private fun DocumentScreen(
                     ) { lines() }
                 }
             }
-        }
+    }
+}
+
+@Composable
+private fun RegisterFab(
+    onFabChange: (FabAction?) -> Unit,
+    visible: Boolean = false,
+    contentDescription: String = "",
+    onClick: () -> Unit = {},
+) {
+    val currentOnClick by rememberUpdatedState(onClick)
+    DisposableEffect(onFabChange, visible, contentDescription) {
+        val action = if (visible) FabAction(contentDescription) { currentOnClick() } else null
+        onFabChange(action)
+        onDispose { onFabChange(null) }
     }
 }
 
