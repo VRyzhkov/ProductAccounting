@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
@@ -40,6 +41,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -67,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -930,7 +935,7 @@ private fun ReceiptLineDialog(
     onDismiss: () -> Unit,
     onSave: (Long, String, String, String) -> Unit,
 ) {
-    var productId by remember(initial) { mutableLongStateOf(initial?.productId ?: products.first().id) }
+    var productId by remember(initial) { mutableLongStateOf(initial?.productId ?: 0L) }
     var quantity by remember(initial) { mutableStateOf(initial?.quantity.orEmpty()) }
     var price by remember(initial) { mutableStateOf(initial?.unitPriceMinor?.moneyInput().orEmpty()) }
     var totalCost by remember(initial) { mutableStateOf(initial?.totalCostMinor?.moneyInput().orEmpty()) }
@@ -954,20 +959,31 @@ private fun ReceiptLineDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Новая запись прихода" else "Редактирование прихода") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChoiceField("Товар", products, productId, { it.id }, { it.name }) { productId = it }
-            OutlinedTextField(quantity, { quantity = it; recalculate() }, label = { Text("Количество") }, singleLine = true)
+            ChoiceField("Товар", products, productId, { it.id }, { "${it.name}, ${it.unit}" }) { productId = it }
+            OutlinedTextField(
+                quantity,
+                { quantity = it; recalculate() },
+                label = { Text("Количество") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
             OutlinedTextField(price, {
                 price = it
                 priceSource = ReceiptPriceSource.UNIT
                 recalculate()
-            }, label = { Text("Цена за единицу") }, singleLine = true)
+            }, label = { Text("Цена за единицу") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             OutlinedTextField(totalCost, {
                 totalCost = it
                 priceSource = ReceiptPriceSource.TOTAL
                 recalculate()
-            }, label = { Text("Общая стоимость") }, singleLine = true)
+            }, label = { Text("Общая стоимость") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         } },
-        confirmButton = { TextButton(onClick = { onSave(productId, quantity, price, totalCost) }) { Text("Сохранить") } },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(productId, quantity, price, totalCost) },
+                enabled = productId != 0L,
+            ) { Text("Сохранить") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }
@@ -1079,15 +1095,25 @@ private fun decodeChoices(value: String): Map<String, Long> = value.split(',').m
     if (parts.size == 2) parts[1].toLongOrNull()?.let { parts[0] to it } else null
 }.toMap()
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> ChoiceField(label: String, values: List<T>, selectedId: Long, id: (T) -> Long, name: (T) -> String, onSelect: (Long) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(values.firstOrNull { id(it) == selectedId }?.let(name) ?: "Выберите")
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+    ) {
+        OutlinedTextField(
+            value = values.firstOrNull { id(it) == selectedId }?.let(name).orEmpty(),
+            onValueChange = {},
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            readOnly = true,
+            label = { Text(label) },
+            placeholder = { Text("Выберите") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            singleLine = true,
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             values.forEach { value ->
                 DropdownMenuItem(text = { Text(name(value)) }, onClick = { onSelect(id(value)); expanded = false })
             }
