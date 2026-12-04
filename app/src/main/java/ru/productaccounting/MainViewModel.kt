@@ -24,6 +24,7 @@ import ru.productaccounting.data.Product
 import ru.productaccounting.data.ReceiptDocument
 import ru.productaccounting.data.ReceiptItem
 import ru.productaccounting.data.StockBalance
+import ru.productaccounting.data.StockAdjustment
 import ru.productaccounting.data.TransferFile
 import ru.productaccounting.data.TransferSection
 import ru.productaccounting.report.ExpenseReportLine
@@ -126,9 +127,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         comment = item.comment,
                     )
                 }
+                val stockLines = dao.getStockAdjustments(documentId).map { item ->
+                    val product = dao.allProducts().firstOrNull { it.id == item.productId }
+                    val payment = payments[item.paymentMethodId]
+                    val quantity = item.quantity.toBigDecimal()
+                    val total = if (payment?.reportValueType == "PURCHASE") {
+                        dao.getStockAdjustmentCosts(item.id).sumOf { allocation ->
+                            allocation.quantity.replace(',', '.').toBigDecimal() *
+                                BigDecimal.valueOf(allocation.unitPriceMinor, 2)
+                        }
+                    } else BigDecimal.ZERO
+                    ExpenseReportLine(
+                        position = product?.name ?: "Товар не найден",
+                        quantity = item.quantity,
+                        price = if (quantity.signum() == 0) BigDecimal.ZERO else total.divide(quantity, 2, RoundingMode.HALF_UP),
+                        total = total,
+                        payment = payment?.name ?: "Не указан",
+                        comment = "Корректировка остатка",
+                    )
+                }
                 withContext(Dispatchers.IO) {
                     getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use {
-                        ExpenseReportPdf.write(formatReportDate(document.date), lines, it)
+                        ExpenseReportPdf.write(formatReportDate(document.date), lines + stockLines, it)
                     }
                 }
             }.onSuccess { _messages.emit("PDF-отчёт создан") }
@@ -138,6 +158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun receiptItems(documentId: Long) = dao.observeReceiptItems(documentId)
     fun expenseItems(documentId: Long) = dao.observeExpenseItems(documentId)
+    fun stockAdjustments(documentId: Long) = dao.observeStockAdjustments(documentId)
     fun ingredients(menuId: Long) = dao.observeIngredients(menuId)
 
     fun clearReceipts() = launchAction("Все приходы удалены") {
@@ -247,6 +268,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createExpenseDocument() = launchAction("Дата расхода создана") {
         dao.insertExpenseDocument(ExpenseDocument(date = LocalDateTime.now().toString()))
+    }
+
+    fun beginStockAdjustment(onCreated: (Long) -> Unit) {
+        viewModelScope.launch {
+            runCatching { dao.insertExpenseDocument(ExpenseDocument(date = LocalDateTime.now().toString())) }
+                .onSuccess(onCreated)
+                .onFailure { _messages.emit(it.message ?: "Не удалось создать расход") }
+        }
+    }
+
+    fun addStockAdjustment(
+        documentId: Long,
+        productId: Long,
+        currentQuantity: String,
+        newQuantity: String,
+        paymentMethodId: Long,
+    ) = launchAction("Остаток обновлён") {
+        val current = currentQuantity.replace(',', '.').toBigDecimalOrNull()
+            ?: error("Некорректный текущий остаток")
+        val updated = newQuantity.trim().replace(',', '.').toBigDecimalOrNull()
+            ?: error("Введите корректное количество")
+        require(updated >= BigDecimal.ZERO) { "Количество не может быть отрицательным" }
+        require(updated < current) { "Новое количество должно быть меньше текущего" }
+        val removed = (current - updated).stripTrailingZeros().toPlainString()
+        dao.addStockAdjustmentWithFifo(
+            StockAdjustment(
+                documentId = documentId,
+                productId = productId,
+                quantity = removed,
+                paymentMethodId = paymentMethodId,
+            )
+        )
     }
 
     fun addExpenseItem(documentId: Long, menuId: Long, quantity: String, paymentMethodId: Long, comment: String, choices: Map<String, Long>) =

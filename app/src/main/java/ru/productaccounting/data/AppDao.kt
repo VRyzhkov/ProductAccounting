@@ -21,12 +21,17 @@ abstract class AppDao {
     @Query("SELECT * FROM expense_documents WHERE id = :id") abstract suspend fun getExpenseDocument(id: Long): ExpenseDocument
     @Query("SELECT * FROM expense_items") abstract suspend fun allExpenseItems(): List<ExpenseItem>
     @Query("SELECT * FROM expense_allocations") abstract suspend fun allExpenseAllocations(): List<ExpenseAllocation>
+    @Query("SELECT * FROM stock_adjustments") abstract suspend fun allStockAdjustments(): List<StockAdjustment>
+    @Query("SELECT * FROM stock_adjustment_allocations") abstract suspend fun allStockAdjustmentAllocations(): List<StockAdjustmentAllocation>
 
     @Query("DELETE FROM expense_documents")
     abstract suspend fun deleteAllExpenseDocuments()
 
     @Query("DELETE FROM expense_allocations")
     abstract suspend fun deleteAllExpenseAllocations()
+
+    @Query("DELETE FROM stock_adjustment_allocations")
+    abstract suspend fun deleteAllStockAdjustmentAllocations()
 
     @Query("DELETE FROM receipt_documents")
     abstract suspend fun deleteAllReceiptDocuments()
@@ -35,6 +40,7 @@ abstract class AppDao {
     open suspend fun clearAllReceipts() {
         // Receipt batches are referenced by FIFO allocations with RESTRICT deletion.
         deleteAllExpenseAllocations()
+        deleteAllStockAdjustmentAllocations()
         deleteAllReceiptDocuments()
     }
 
@@ -47,6 +53,8 @@ abstract class AppDao {
     @Query("SELECT * FROM expense_documents WHERE guid = :guid") abstract suspend fun expenseDocumentByGuid(guid: String): ExpenseDocument?
     @Query("SELECT * FROM expense_items WHERE guid = :guid") abstract suspend fun expenseItemByGuid(guid: String): ExpenseItem?
     @Query("SELECT * FROM expense_allocations WHERE guid = :guid") abstract suspend fun expenseAllocationByGuid(guid: String): ExpenseAllocation?
+    @Query("SELECT * FROM stock_adjustments WHERE guid = :guid") abstract suspend fun stockAdjustmentByGuid(guid: String): StockAdjustment?
+    @Query("SELECT * FROM stock_adjustment_allocations WHERE guid = :guid") abstract suspend fun stockAdjustmentAllocationByGuid(guid: String): StockAdjustmentAllocation?
 
     @Upsert abstract suspend fun saveProduct(value: Product)
     @Upsert abstract suspend fun savePaymentMethod(value: PaymentMethod)
@@ -57,6 +65,8 @@ abstract class AppDao {
     @Upsert abstract suspend fun saveExpenseDocument(value: ExpenseDocument)
     @Upsert abstract suspend fun saveExpenseItem(value: ExpenseItem)
     @Upsert abstract suspend fun saveExpenseAllocation(value: ExpenseAllocation)
+    @Upsert abstract suspend fun saveStockAdjustment(value: StockAdjustment)
+    @Upsert abstract suspend fun saveStockAdjustmentAllocation(value: StockAdjustmentAllocation)
 
     @Query("SELECT * FROM products ORDER BY id")
     abstract fun observeProducts(): Flow<List<Product>>
@@ -69,6 +79,11 @@ abstract class AppDao {
         SELECT p.id AS productId, p.name AS productName, p.unit, a.quantity, -1 AS direction
         FROM expense_allocations a
         JOIN products p ON p.id = a.productId
+        UNION ALL
+        SELECT p.id AS productId, p.name AS productName, p.unit, a.quantity, -1 AS direction
+        FROM stock_adjustment_allocations a
+        JOIN receipt_items r ON r.id = a.receiptItemId
+        JOIN products p ON p.id = r.productId
     """)
     abstract fun observeStockMovements(): Flow<List<StockMovement>>
 
@@ -173,8 +188,10 @@ abstract class AppDao {
     abstract fun observeReceiptItems(documentId: Long): Flow<List<ReceiptItem>>
 
     @Query("""
-        SELECT d.id, d.guid, d.date, COUNT(i.id) AS itemCount
-        FROM expense_documents d LEFT JOIN expense_items i ON i.documentId = d.id
+        SELECT d.id, d.guid, d.date,
+               (SELECT COUNT(*) FROM expense_items i WHERE i.documentId = d.id) +
+               (SELECT COUNT(*) FROM stock_adjustments s WHERE s.documentId = d.id) AS itemCount
+        FROM expense_documents d
         GROUP BY d.id ORDER BY d.date DESC, d.id DESC
     """)
     abstract fun observeExpenseDocuments(): Flow<List<ExpenseDocumentSummary>>
@@ -200,6 +217,29 @@ abstract class AppDao {
     @Query("SELECT * FROM expense_items WHERE documentId = :documentId ORDER BY id")
     abstract suspend fun getExpenseItems(documentId: Long): List<ExpenseItem>
 
+    @Query("SELECT * FROM stock_adjustments WHERE documentId = :documentId ORDER BY id")
+    abstract fun observeStockAdjustments(documentId: Long): Flow<List<StockAdjustment>>
+
+    @Query("SELECT * FROM stock_adjustments WHERE documentId = :documentId ORDER BY id")
+    abstract suspend fun getStockAdjustments(documentId: Long): List<StockAdjustment>
+
+    @Insert
+    abstract suspend fun insertStockAdjustment(item: StockAdjustment): Long
+
+    @Insert
+    abstract suspend fun insertStockAdjustmentAllocation(allocation: StockAdjustmentAllocation)
+
+    @Query("DELETE FROM stock_adjustment_allocations WHERE stockAdjustmentId = :stockAdjustmentId")
+    abstract suspend fun deleteStockAdjustmentAllocations(stockAdjustmentId: Long)
+
+    @Query("""
+        SELECT a.quantity, r.unitPriceMinor
+        FROM stock_adjustment_allocations a
+        JOIN receipt_items r ON r.id = a.receiptItemId
+        WHERE a.stockAdjustmentId = :stockAdjustmentId
+    """)
+    abstract suspend fun getStockAdjustmentCosts(stockAdjustmentId: Long): List<ExpenseAllocationCost>
+
     @Query("""
         SELECT a.quantity, r.unitPriceMinor
         FROM expense_allocations a
@@ -210,7 +250,10 @@ abstract class AppDao {
 
     @Query("""
         SELECT r.id AS receiptItemId, r.quantity,
-               (SELECT CAST(TOTAL(a.quantity) AS TEXT) FROM expense_allocations a WHERE a.receiptItemId = r.id) AS allocated
+               (SELECT CAST(
+                    TOTAL(a.quantity) +
+                    (SELECT TOTAL(sa.quantity) FROM stock_adjustment_allocations sa WHERE sa.receiptItemId = r.id)
+                AS TEXT) FROM expense_allocations a WHERE a.receiptItemId = r.id) AS allocated
         FROM receipt_items r
         JOIN receipt_documents d ON d.id = r.documentId
         WHERE r.productId = :productId
@@ -228,6 +271,31 @@ abstract class AppDao {
         deleteAllocations(item.id)
         updateExpenseItemValues(item.id, item.menuPositionId, item.quantity, item.paymentMethodId, item.comment, item.ingredientChoices)
         allocateExpense(item, item.id)
+    }
+
+    @Transaction
+    open suspend fun addStockAdjustmentWithFifo(item: StockAdjustment): Long {
+        val required = item.quantity.decimal()
+        val batches = getBatches(item.productId)
+        val available = batches.sumOf { it.quantity.decimal() - it.allocated.decimalOrZero() }
+        require(available >= required) { "Недостаточно товара: требуется $required, доступно $available" }
+        val adjustmentId = insertStockAdjustment(item)
+        var remaining = required
+        for (batch in batches) {
+            if (remaining <= BigDecimal.ZERO) break
+            val batchAvailable = batch.quantity.decimal() - batch.allocated.decimalOrZero()
+            if (batchAvailable <= BigDecimal.ZERO) continue
+            val taken = batchAvailable.min(remaining)
+            insertStockAdjustmentAllocation(
+                StockAdjustmentAllocation(
+                    stockAdjustmentId = adjustmentId,
+                    receiptItemId = batch.receiptItemId,
+                    quantity = taken.stripTrailingZeros().toPlainString(),
+                )
+            )
+            remaining -= taken
+        }
+        return adjustmentId
     }
 
     private suspend fun allocateExpense(item: ExpenseItem, expenseId: Long): Long {

@@ -107,6 +107,25 @@ data class ExpenseItem(
 )
 
 @Entity(
+    tableName = "stock_adjustments",
+    foreignKeys = [
+        ForeignKey(ExpenseDocument::class, ["id"], ["documentId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(Product::class, ["id"], ["productId"], onDelete = ForeignKey.RESTRICT),
+        ForeignKey(PaymentMethod::class, ["id"], ["paymentMethodId"], onDelete = ForeignKey.RESTRICT),
+    ],
+    indices = [Index("documentId"), Index("productId"), Index("paymentMethodId"), Index(value = ["guid"], unique = true)],
+)
+data class StockAdjustment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val documentId: Long,
+    val productId: Long,
+    /** Quantity removed from stock. */
+    val quantity: String,
+    val paymentMethodId: Long,
+    @ColumnInfo(defaultValue = "''") val guid: String = newGuid(),
+)
+
+@Entity(
     tableName = "expense_allocations",
     foreignKeys = [
         ForeignKey(ExpenseItem::class, ["id"], ["expenseItemId"], onDelete = ForeignKey.CASCADE),
@@ -119,6 +138,22 @@ data class ExpenseAllocation(
     val expenseItemId: Long,
     val receiptItemId: Long,
     val productId: Long,
+    val quantity: String,
+    @ColumnInfo(defaultValue = "''") val guid: String = newGuid(),
+)
+
+@Entity(
+    tableName = "stock_adjustment_allocations",
+    foreignKeys = [
+        ForeignKey(StockAdjustment::class, ["id"], ["stockAdjustmentId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(ReceiptItem::class, ["id"], ["receiptItemId"], onDelete = ForeignKey.RESTRICT),
+    ],
+    indices = [Index("stockAdjustmentId"), Index("receiptItemId"), Index(value = ["guid"], unique = true)],
+)
+data class StockAdjustmentAllocation(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val stockAdjustmentId: Long,
+    val receiptItemId: Long,
     val quantity: String,
     @ColumnInfo(defaultValue = "''") val guid: String = newGuid(),
 )

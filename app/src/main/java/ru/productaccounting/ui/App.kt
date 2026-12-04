@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -82,6 +83,7 @@ import ru.productaccounting.data.MenuPosition
 import ru.productaccounting.data.PaymentMethod
 import ru.productaccounting.data.Product
 import ru.productaccounting.data.ReceiptItem
+import ru.productaccounting.data.StockBalance
 import ru.productaccounting.data.TransferEntry
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -90,7 +92,11 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private data class Destination(val route: String, val title: String, val icon: ImageVector)
-private data class FabAction(val contentDescription: String, val onClick: () -> Unit)
+private data class FabAction(
+    val contentDescription: String,
+    val icon: ImageVector = Icons.Default.Add,
+    val onClick: () -> Unit,
+)
 private enum class ReceiptPriceSource { UNIT, TOTAL }
 
 private val destinations = listOf(
@@ -165,7 +171,7 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
         floatingActionButton = {
             fabAction?.let { action ->
                 FloatingActionButton(onClick = action.onClick) {
-                    Icon(Icons.Default.Add, action.contentDescription)
+                    Icon(action.icon, action.contentDescription)
                 }
             }
         },
@@ -246,15 +252,45 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
 @Composable
 private fun StocksScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
     val balances by vm.stockBalances.collectAsStateWithLifecycle()
-    RegisterFab(onFabChange)
-    EntityList(
-        emptyText = if (balances.isEmpty()) "Нет товаров с остатками" else null,
+    val methods by vm.paymentMethods.collectAsStateWithLifecycle()
+    var expenseDocumentId by remember { mutableLongStateOf(0) }
+    var editedBalance by remember { mutableStateOf<StockBalance?>(null) }
+    val editing = expenseDocumentId != 0L
+    RegisterFab(
+        onFabChange = onFabChange,
+        visible = true,
+        contentDescription = if (editing) "Завершить изменение склада" else "Начать изменение склада",
+        icon = if (editing) Icons.Default.Check else Icons.Default.MoreVert,
     ) {
+        if (editing) {
+            expenseDocumentId = 0
+        } else {
+            vm.beginStockAdjustment { expenseDocumentId = it }
+        }
+    }
+    EntityList(emptyText = if (balances.isEmpty()) "Нет товаров с остатками" else null) {
         items(balances, key = { it.productId }) { balance ->
-            ListCard(
-                title = balance.productName,
-                subtitle = "${balance.quantity} ${balance.unit}",
+            StockBalanceCard(
+                balance = balance,
+                editEnabled = editing && methods.isNotEmpty(),
+                onEdit = { editedBalance = balance },
             )
+        }
+    }
+    editedBalance?.let { balance ->
+        StockAdjustmentDialog(
+            balance = balance,
+            methods = methods,
+            onDismiss = { editedBalance = null },
+        ) { newQuantity, paymentMethodId ->
+            vm.addStockAdjustment(
+                documentId = expenseDocumentId,
+                productId = balance.productId,
+                currentQuantity = balance.quantity,
+                newQuantity = newQuantity,
+                paymentMethodId = paymentMethodId,
+            )
+            editedBalance = null
         }
     }
 }
@@ -522,6 +558,8 @@ private fun ExpensesScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit)
     }
     val linesFlow = remember(selectedId) { if (selectedId == 0L) flowOf(emptyList()) else vm.expenseItems(selectedId) }
     val lines by linesFlow.collectAsStateWithLifecycle(emptyList())
+    val stockLinesFlow = remember(selectedId) { if (selectedId == 0L) flowOf(emptyList()) else vm.stockAdjustments(selectedId) }
+    val stockLines by stockLinesFlow.collectAsStateWithLifecycle(emptyList())
 
     DocumentScreen(
         emptyText = "Добавьте первую дату расхода.",
@@ -543,6 +581,11 @@ private fun ExpensesScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit)
             val details = "Количество: ${line.quantity} · $payment" +
                 if (line.comment.isBlank()) "" else " · ${line.comment}"
             ListCard(menu, details) { editedLine = line; showLineDialog = true }
+        }
+        stockLines.forEach { line ->
+            val product = products.firstOrNull { it.id == line.productId }?.name ?: "Товар №${line.productId}"
+            val payment = methods.firstOrNull { it.id == line.paymentMethodId }?.name ?: "Оплата №${line.paymentMethodId}"
+            ListCard(product, "Списано со склада: ${line.quantity} · $payment")
         }
     }
     if (showLineDialog) {
@@ -626,14 +669,93 @@ private fun RegisterFab(
     onFabChange: (FabAction?) -> Unit,
     visible: Boolean = false,
     contentDescription: String = "",
+    icon: ImageVector = Icons.Default.Add,
     onClick: () -> Unit = {},
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
-    DisposableEffect(onFabChange, visible, contentDescription) {
-        val action = if (visible) FabAction(contentDescription) { currentOnClick() } else null
+    DisposableEffect(onFabChange, visible, contentDescription, icon) {
+        val action = if (visible) FabAction(contentDescription, icon) { currentOnClick() } else null
         onFabChange(action)
         onDispose { onFabChange(null) }
     }
+}
+
+@Composable
+private fun StockBalanceCard(
+    balance: StockBalance,
+    editEnabled: Boolean,
+    onEdit: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = balance.productName,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = "${balance.quantity} ${balance.unit}",
+                modifier = Modifier.padding(horizontal = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            IconButton(onClick = onEdit, enabled = editEnabled) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Изменить остаток")
+            }
+        }
+    }
+}
+
+@Composable
+private fun StockAdjustmentDialog(
+    balance: StockBalance,
+    methods: List<PaymentMethod>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Long) -> Unit,
+) {
+    var quantity by remember(balance.productId, balance.quantity) { mutableStateOf(balance.quantity) }
+    var paymentId by remember(balance.productId, methods) { mutableLongStateOf(methods.first().id) }
+    val parsedQuantity = quantity.trim().replace(',', '.').toBigDecimalOrNull()
+    val currentQuantity = balance.quantity.toBigDecimal()
+    val validQuantity = parsedQuantity != null && parsedQuantity >= BigDecimal.ZERO && parsedQuantity < currentQuantity
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Изменение остатка") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${balance.productName}: ${balance.quantity} ${balance.unit}")
+                OutlinedTextField(
+                    value = quantity,
+                    onValueChange = { quantity = it },
+                    label = { Text("Новое количество") },
+                    singleLine = true,
+                    isError = quantity.isNotBlank() && !validQuantity,
+                    supportingText = {
+                        if (!validQuantity) Text("Укажите значение от 0 до ${balance.quantity}, не включая текущее")
+                    },
+                )
+                ChoiceField(
+                    label = "Способ оплаты",
+                    values = methods,
+                    selectedId = paymentId,
+                    id = { it.id },
+                    name = { it.name },
+                    onSelect = { paymentId = it },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(quantity, paymentId) },
+                enabled = validQuantity,
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 @Composable

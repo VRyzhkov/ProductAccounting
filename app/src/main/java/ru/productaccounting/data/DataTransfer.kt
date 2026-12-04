@@ -21,6 +21,7 @@ class DataTransfer(private val database: AppDatabase) {
         val menus = dao.allMenuPositions(); val ingredients = dao.allMenuIngredients()
         val expenseDocs = dao.allExpenseDocuments(); val expenseItems = dao.allExpenseItems()
         val allocations = dao.allExpenseAllocations()
+        val stockAdjustments = dao.allStockAdjustments(); val stockAllocations = dao.allStockAdjustmentAllocations()
 
         val chosenMenus = when (section) {
             TransferSection.MENU -> menus.filter { it.guid in selected }
@@ -36,7 +37,13 @@ class DataTransfer(private val database: AppDatabase) {
         val chosenExpenseItems = expenseItems.filter { it.documentId in chosenExpenseDocIds }
         val chosenExpenseItemIds = chosenExpenseItems.mapTo(mutableSetOf()) { it.id }
         val chosenAllocations = allocations.filter { it.expenseItemId in chosenExpenseItemIds }
-        val allocatedReceiptIds = chosenAllocations.mapTo(mutableSetOf()) { it.receiptItemId }
+        val chosenStockAdjustments = stockAdjustments.filter { it.documentId in chosenExpenseDocIds }
+        val chosenStockAdjustmentIds = chosenStockAdjustments.mapTo(mutableSetOf()) { it.id }
+        val chosenStockAllocations = stockAllocations.filter { it.stockAdjustmentId in chosenStockAdjustmentIds }
+        val allocatedReceiptIds = mutableSetOf<Long>().apply {
+            addAll(chosenAllocations.map { it.receiptItemId })
+            addAll(chosenStockAllocations.map { it.receiptItemId })
+        }
         val chosenReceiptDocs = when (section) {
             TransferSection.RECEIPTS -> receiptDocs.filter { it.guid in selected }
             TransferSection.EXPENSES -> {
@@ -52,9 +59,13 @@ class DataTransfer(private val database: AppDatabase) {
         val productIds = mutableSetOf<Long>().apply {
             if (section == TransferSection.PRODUCTS) addAll(products.filter { it.guid in selected }.map { it.id })
             addAll(chosenReceiptItems.map { it.productId }); addAll(chosenIngredients.map { it.productId })
+            addAll(chosenStockAdjustments.map { it.productId })
         }
         val chosenProducts = products.filter { it.id in productIds }
-        val paymentIds = chosenExpenseItems.mapTo(mutableSetOf()) { it.paymentMethodId }
+        val paymentIds = mutableSetOf<Long>().apply {
+            addAll(chosenExpenseItems.map { it.paymentMethodId })
+            addAll(chosenStockAdjustments.map { it.paymentMethodId })
+        }
         val chosenPayments = if (section == TransferSection.PAYMENTS) payments.filter { it.guid in selected }
             else payments.filter { it.id in paymentIds }
 
@@ -78,6 +89,8 @@ class DataTransfer(private val database: AppDatabase) {
                 JSONObject().put("guid", item.guid).put("documentGuid", expenseDocGuid.getValue(item.documentId)).put("menuGuid", menuGuid.getValue(item.menuPositionId)).put("paymentGuid", paymentGuid.getValue(item.paymentMethodId)).put("quantity", item.quantity).put("comment", item.comment).put("ingredientChoices", choices)
             })
             put("allocations", chosenAllocations.toJson { JSONObject().put("guid", it.guid).put("expenseGuid", expenseItems.first { e -> e.id == it.expenseItemId }.guid).put("receiptItemGuid", receiptItemGuid.getValue(it.receiptItemId)).put("productGuid", productGuid.getValue(it.productId)).put("quantity", it.quantity) })
+            put("stockAdjustments", chosenStockAdjustments.toJson { JSONObject().put("guid", it.guid).put("documentGuid", expenseDocGuid.getValue(it.documentId)).put("productGuid", productGuid.getValue(it.productId)).put("paymentGuid", paymentGuid.getValue(it.paymentMethodId)).put("quantity", it.quantity) })
+            put("stockAdjustmentAllocations", chosenStockAllocations.toJson { JSONObject().put("guid", it.guid).put("stockAdjustmentGuid", stockAdjustments.first { a -> a.id == it.stockAdjustmentId }.guid).put("receiptItemGuid", receiptItemGuid.getValue(it.receiptItemId)).put("quantity", it.quantity) })
         }.toString(2)
     }
 
@@ -97,7 +110,9 @@ class DataTransfer(private val database: AppDatabase) {
         val menus = root.array("menuPositions").objects(); val ingredients = root.array("menuIngredients").objects()
         val expenseDocs = root.array("expenseDocuments").objects(); val expenseItems = root.array("expenseItems").objects()
         val allocations = root.array("allocations").objects()
-        val allowed = dependencyGuids(file.section, selected, receiptDocs, receiptItems, menus, ingredients, expenseDocs, expenseItems, allocations)
+        val stockAdjustments = root.array("stockAdjustments").objects()
+        val stockAllocations = root.array("stockAdjustmentAllocations").objects()
+        val allowed = dependencyGuids(file.section, selected, receiptDocs, receiptItems, menus, ingredients, expenseDocs, expenseItems, allocations, stockAdjustments, stockAllocations)
 
         val productIds = mutableMapOf<String, Long>()
         products.filter { it.str("guid") in allowed }.forEach { o ->
@@ -171,9 +186,33 @@ class DataTransfer(private val database: AppDatabase) {
             val guid = o.str("guid"); val old = dao.expenseAllocationByGuid(guid)
             dao.saveExpenseAllocation(ExpenseAllocation(old?.id ?: 0, expenseItemIds.getValue(o.str("expenseGuid")), receiptItemIds.getValue(o.str("receiptItemGuid")), productIds.getValue(o.str("productGuid")), o.str("quantity"), guid))
         }
+        val stockAdjustmentIds = mutableMapOf<String, Long>()
+        stockAdjustments.filter { it.str("guid") in allowed }.forEach { o ->
+            val guid = o.str("guid"); val old = dao.stockAdjustmentByGuid(guid)
+            dao.saveStockAdjustment(StockAdjustment(
+                id = old?.id ?: 0,
+                documentId = expenseDocIds.getValue(o.str("documentGuid")),
+                productId = productIds.getValue(o.str("productGuid")),
+                quantity = o.str("quantity"),
+                paymentMethodId = paymentIds.getValue(o.str("paymentGuid")),
+                guid = guid,
+            ))
+            stockAdjustmentIds[guid] = dao.stockAdjustmentByGuid(guid)!!.id
+        }
+        stockAdjustmentIds.values.forEach { dao.deleteStockAdjustmentAllocations(it) }
+        stockAllocations.filter { it.str("guid") in allowed }.forEach { o ->
+            val guid = o.str("guid"); val old = dao.stockAdjustmentAllocationByGuid(guid)
+            dao.saveStockAdjustmentAllocation(StockAdjustmentAllocation(
+                id = old?.id ?: 0,
+                stockAdjustmentId = stockAdjustmentIds.getValue(o.str("stockAdjustmentGuid")),
+                receiptItemId = receiptItemIds.getValue(o.str("receiptItemGuid")),
+                quantity = o.str("quantity"),
+                guid = guid,
+            ))
+        }
     }
 
-    private fun dependencyGuids(section: TransferSection, selected: Set<String>, receiptDocs: List<JSONObject>, receiptItems: List<JSONObject>, menus: List<JSONObject>, ingredients: List<JSONObject>, expenseDocs: List<JSONObject>, expenseItems: List<JSONObject>, allocations: List<JSONObject>): Set<String> {
+    private fun dependencyGuids(section: TransferSection, selected: Set<String>, receiptDocs: List<JSONObject>, receiptItems: List<JSONObject>, menus: List<JSONObject>, ingredients: List<JSONObject>, expenseDocs: List<JSONObject>, expenseItems: List<JSONObject>, allocations: List<JSONObject>, stockAdjustments: List<JSONObject>, stockAllocations: List<JSONObject>): Set<String> {
         val result = selected.toMutableSet()
         fun add(objects: List<JSONObject>, predicate: (JSONObject) -> Boolean) { objects.filter(predicate).forEach { o -> result += o.str("guid"); o.keys().forEach { key -> if (key.endsWith("Guid")) result += o.str(key) } } }
         if (section == TransferSection.RECEIPTS) add(receiptItems) { it.str("documentGuid") in selected }
@@ -181,6 +220,8 @@ class DataTransfer(private val database: AppDatabase) {
         if (section == TransferSection.EXPENSES) {
             add(expenseItems) { it.str("documentGuid") in selected }; val expenseGuids = result.toSet()
             add(allocations) { it.str("expenseGuid") in expenseGuids }
+            add(stockAdjustments) { it.str("documentGuid") in selected }; val stockAdjustmentGuids = result.toSet()
+            add(stockAllocations) { it.str("stockAdjustmentGuid") in stockAdjustmentGuids }
             val receiptItemGuids = result.toSet(); add(receiptItems) { it.str("guid") in receiptItemGuids }
             val receiptDocGuids = result.toSet(); add(receiptDocs) { it.str("guid") in receiptDocGuids }
             val menuGuids = result.toSet(); add(menus) { it.str("guid") in menuGuids }

@@ -18,8 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExpenseDocument::class,
         ExpenseItem::class,
         ExpenseAllocation::class,
+        StockAdjustment::class,
+        StockAdjustmentAllocation::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -30,7 +32,7 @@ abstract class AppDatabase : RoomDatabase() {
             context,
             AppDatabase::class.java,
             "product-accounting.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -100,6 +102,46 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE payment_methods ADD COLUMN reportValueType TEXT NOT NULL DEFAULT 'SALE'")
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS stock_adjustments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        documentId INTEGER NOT NULL,
+                        productId INTEGER NOT NULL,
+                        quantity TEXT NOT NULL,
+                        paymentMethodId INTEGER NOT NULL,
+                        guid TEXT NOT NULL DEFAULT '',
+                        FOREIGN KEY(documentId) REFERENCES expense_documents(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(productId) REFERENCES products(id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                        FOREIGN KEY(paymentMethodId) REFERENCES payment_methods(id) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stock_adjustments_documentId ON stock_adjustments(documentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stock_adjustments_productId ON stock_adjustments(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stock_adjustments_paymentMethodId ON stock_adjustments(paymentMethodId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_stock_adjustments_guid ON stock_adjustments(guid)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS stock_adjustment_allocations (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        stockAdjustmentId INTEGER NOT NULL,
+                        receiptItemId INTEGER NOT NULL,
+                        quantity TEXT NOT NULL,
+                        guid TEXT NOT NULL DEFAULT '',
+                        FOREIGN KEY(stockAdjustmentId) REFERENCES stock_adjustments(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(receiptItemId) REFERENCES receipt_items(id) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stock_adjustment_allocations_stockAdjustmentId ON stock_adjustment_allocations(stockAdjustmentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stock_adjustment_allocations_receiptItemId ON stock_adjustment_allocations(receiptItemId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_stock_adjustment_allocations_guid ON stock_adjustment_allocations(guid)")
             }
         }
     }
