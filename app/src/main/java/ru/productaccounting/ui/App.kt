@@ -102,6 +102,8 @@ private data class FabAction(
     val icon: ImageVector = Icons.Default.Add,
     val onClick: () -> Unit,
 )
+private data class FabRegistration(val owner: Any, val action: FabAction)
+private typealias FabChange = (owner: Any, action: FabAction?) -> Unit
 private enum class ReceiptPriceSource { UNIT, TOTAL }
 
 private val destinations = listOf(
@@ -120,8 +122,16 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: destinations.first().route
     val snackbar = remember { SnackbarHostState() }
-    var fabAction by remember { mutableStateOf<FabAction?>(null) }
-    val onFabChange: (FabAction?) -> Unit = remember { { fabAction = it } }
+    val fabRegistration = remember { mutableStateOf<FabRegistration?>(null) }
+    val onFabChange: FabChange = remember {
+        { owner, action ->
+            if (action != null) {
+                fabRegistration.value = FabRegistration(owner, action)
+            } else if (fabRegistration.value?.owner === owner) {
+                fabRegistration.value = null
+            }
+        }
+    }
     val products by viewModel.products.collectAsStateWithLifecycle()
     val payments by viewModel.paymentMethods.collectAsStateWithLifecycle()
     val receiptDocuments by viewModel.receiptDocuments.collectAsStateWithLifecycle()
@@ -174,7 +184,7 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            fabAction?.let { action ->
+            fabRegistration.value?.action?.let { action ->
                 FloatingActionButton(onClick = action.onClick) {
                     Icon(action.icon, action.contentDescription)
                 }
@@ -255,7 +265,7 @@ fun ProductAccountingApp(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun StocksScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
+private fun StocksScreen(vm: MainViewModel, onFabChange: FabChange) {
     val balances by vm.stockBalances.collectAsStateWithLifecycle()
     val methods by vm.paymentMethods.collectAsStateWithLifecycle()
     var expenseDocumentId by remember { mutableLongStateOf(0) }
@@ -348,7 +358,7 @@ private fun TransferSelectionDialog(
 }
 
 @Composable
-private fun ProductsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
+private fun ProductsScreen(vm: MainViewModel, onFabChange: FabChange) {
     val products by vm.products.collectAsStateWithLifecycle()
     var showDialog by remember { mutableStateOf(false) }
     var editedProduct by remember { mutableStateOf<Product?>(null) }
@@ -385,7 +395,7 @@ private fun ProductsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit)
 }
 
 @Composable
-private fun PaymentsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
+private fun PaymentsScreen(vm: MainViewModel, onFabChange: FabChange) {
     val methods by vm.paymentMethods.collectAsStateWithLifecycle()
     var showDialog by remember { mutableStateOf(false) }
     var editedMethod by remember { mutableStateOf<PaymentMethod?>(null) }
@@ -416,7 +426,7 @@ private fun PaymentsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit)
 }
 
 @Composable
-private fun ReceiptsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
+private fun ReceiptsScreen(vm: MainViewModel, onFabChange: FabChange) {
     val documents by vm.receiptDocuments.collectAsStateWithLifecycle()
     val products by vm.products.collectAsStateWithLifecycle()
     var selectedId by remember { mutableLongStateOf(0) }
@@ -455,7 +465,7 @@ private fun ReceiptsScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit)
 }
 
 @Composable
-private fun MenuScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
+private fun MenuScreen(vm: MainViewModel, onFabChange: FabChange) {
     val positions by vm.menuPositions.collectAsStateWithLifecycle()
     val products by vm.products.collectAsStateWithLifecycle()
     var selectedId by remember { mutableLongStateOf(0) }
@@ -519,6 +529,7 @@ private fun MenuScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
             secondLabel = "Стоимость, ₽",
             initialFirst = position?.name.orEmpty(),
             initialSecond = position?.price?.toString().orEmpty(),
+            secondKeyboardType = KeyboardType.Number,
             onDismiss = { showPositionDialog = false },
         ) { name, price ->
             if (position == null) vm.addMenuPosition(name, price) else vm.updateMenuPosition(position.id, name, price)
@@ -548,7 +559,7 @@ private fun MenuScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
 }
 
 @Composable
-private fun ExpensesScreen(vm: MainViewModel, onFabChange: (FabAction?) -> Unit) {
+private fun ExpensesScreen(vm: MainViewModel, onFabChange: FabChange) {
     val documents by vm.expenseDocuments.collectAsStateWithLifecycle()
     val positions by vm.menuPositions.collectAsStateWithLifecycle()
     val methods by vm.paymentMethods.collectAsStateWithLifecycle()
@@ -628,7 +639,7 @@ private fun DocumentScreen(
     onCreate: () -> Unit,
     addEnabled: Boolean,
     onAddLine: () -> Unit,
-    onFabChange: (FabAction?) -> Unit,
+    onFabChange: FabChange,
     onReport: ((Long) -> Unit)? = null,
     lines: @Composable () -> Unit,
 ) {
@@ -671,17 +682,18 @@ private fun DocumentScreen(
 
 @Composable
 private fun RegisterFab(
-    onFabChange: (FabAction?) -> Unit,
+    onFabChange: FabChange,
     visible: Boolean = false,
     contentDescription: String = "",
     icon: ImageVector = Icons.Default.Add,
     onClick: () -> Unit = {},
 ) {
+    val owner = remember { Any() }
     val currentOnClick by rememberUpdatedState(onClick)
     DisposableEffect(onFabChange, visible, contentDescription, icon) {
         val action = if (visible) FabAction(contentDescription, icon) { currentOnClick() } else null
-        onFabChange(action)
-        onDispose { onFabChange(null) }
+        onFabChange(owner, action)
+        onDispose { onFabChange(owner, null) }
     }
 }
 
@@ -738,6 +750,7 @@ private fun StockAdjustmentDialog(
                     onValueChange = { quantity = it },
                     label = { Text("Новое количество") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = quantity.isNotBlank() && !validQuantity,
                     supportingText = {
                         if (!validQuantity) Text("Укажите значение от 0 до ${balance.quantity}, не включая текущее")
@@ -912,6 +925,7 @@ private fun TwoFieldDialog(
     onDismiss: () -> Unit,
     initialFirst: String = "",
     initialSecond: String = "",
+    secondKeyboardType: KeyboardType = KeyboardType.Text,
     onSave: (String, String) -> Unit,
 ) {
     var first by remember(initialFirst) { mutableStateOf(initialFirst) }
@@ -921,7 +935,13 @@ private fun TwoFieldDialog(
         title = { Text(title) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(first, { first = it }, label = { Text(firstLabel) }, singleLine = true)
-            OutlinedTextField(second, { second = it }, label = { Text(secondLabel) }, singleLine = true)
+            OutlinedTextField(
+                second,
+                { second = it },
+                label = { Text(secondLabel) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = secondKeyboardType),
+            )
         } },
         confirmButton = { TextButton(onClick = { onSave(first, second) }) { Text("Сохранить") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
@@ -1008,7 +1028,13 @@ private fun IngredientDialog(
         title = { Text("Товар в составе") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ChoiceField("Товар", products, productId, { it.id }, { it.name }) { productId = it }
-            OutlinedTextField(quantity, { quantity = it }, label = { Text("Количество на одну позицию") }, singleLine = true)
+            OutlinedTextField(
+                quantity,
+                { quantity = it },
+                label = { Text("Количество на одну позицию") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
             ChoiceField(
                 label = "Использование",
                 values = listOf(null) + groups.map { it.first().choiceGroup },
