@@ -131,6 +131,9 @@ abstract class AppDao {
     @Query("SELECT * FROM menu_ingredients WHERE menuPositionId = :menuId AND productId = :productId")
     abstract suspend fun getIngredient(menuId: Long, productId: Long): MenuIngredient?
 
+    @Query("DELETE FROM menu_ingredients WHERE menuPositionId = :menuId AND productId = :productId")
+    abstract suspend fun deleteIngredient(menuId: Long, productId: Long)
+
     @Query("SELECT * FROM menu_ingredients WHERE menuPositionId = :menuId ORDER BY productId")
     abstract fun observeIngredients(menuId: Long): Flow<List<MenuIngredient>>
 

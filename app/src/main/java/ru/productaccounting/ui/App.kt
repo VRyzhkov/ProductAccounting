@@ -275,7 +275,7 @@ private fun StocksScreen(vm: MainViewModel, onFabChange: FabChange) {
         onFabChange = onFabChange,
         visible = true,
         contentDescription = if (editing) "Завершить изменение склада" else "Начать изменение склада",
-        icon = if (editing) Icons.Default.Check else Icons.Default.MoreVert,
+        icon = if (editing) Icons.Default.Check else Icons.Default.Add,
     ) {
         if (editing) {
             expenseDocumentId = 0
@@ -472,19 +472,21 @@ private fun MenuScreen(vm: MainViewModel, onFabChange: FabChange) {
     var showPositionDialog by remember { mutableStateOf(false) }
     var showIngredientDialog by remember { mutableStateOf(false) }
     var editedPosition by remember { mutableStateOf<MenuPosition?>(null) }
+    var editedIngredient by remember { mutableStateOf<MenuIngredient?>(null) }
+    var ingredientToDelete by remember { mutableStateOf<MenuIngredient?>(null) }
     var positionToDelete by remember { mutableStateOf<MenuPosition?>(null) }
     val ingredientFlow = remember(selectedId) { if (selectedId == 0L) flowOf(emptyList()) else vm.ingredients(selectedId) }
     val ingredients by ingredientFlow.collectAsStateWithLifecycle(emptyList())
 
     RegisterFab(
         onFabChange = onFabChange,
-        visible = selectedId == 0L || products.isNotEmpty(),
-        contentDescription = if (selectedId == 0L) "Добавить позицию" else "Добавить товар",
+        contentDescription = if (selectedId != 0L && products.isNotEmpty()) "Добавить товар" else "Добавить позицию",
     ) {
-        if (selectedId == 0L) {
+        if (selectedId == 0L || products.isEmpty()) {
             editedPosition = null
             showPositionDialog = true
         } else {
+            editedIngredient = null
             showIngredientDialog = true
         }
     }
@@ -507,15 +509,17 @@ private fun MenuScreen(vm: MainViewModel, onFabChange: FabChange) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(start = 12.dp, top = 8.dp),
                 ) {
-                    ingredients.groupBy { it.choiceGroup }.values.forEach { group ->
-                        val names = group.joinToString(" / ") { ingredient ->
-                            products.firstOrNull { it.id == ingredient.productId }?.name ?: "Товар №${ingredient.productId}"
-                        }
-                        val amounts = group.joinToString(" / ") { ingredient ->
-                            val product = products.firstOrNull { it.id == ingredient.productId }
-                            "${ingredient.quantity} ${product?.unit.orEmpty()}"
-                        }
-                        ListCard(names, amounts)
+                    ingredients.forEach { ingredient ->
+                        val product = products.firstOrNull { it.id == ingredient.productId }
+                        IngredientCard(
+                            name = product?.name ?: "Товар №${ingredient.productId}",
+                            amount = "${ingredient.quantity} ${product?.unit.orEmpty()}",
+                            onEdit = {
+                                editedIngredient = ingredient
+                                showIngredientDialog = true
+                            },
+                            onDelete = { ingredientToDelete = ingredient },
+                        )
                     }
                 }
             }
@@ -537,9 +541,24 @@ private fun MenuScreen(vm: MainViewModel, onFabChange: FabChange) {
         }
     }
     if (showIngredientDialog) {
-        IngredientDialog(products, ingredients, onDismiss = { showIngredientDialog = false }) { productId, quantity, choiceGroup ->
+        IngredientDialog(products, ingredients, editedIngredient, onDismiss = { showIngredientDialog = false }) { productId, quantity, choiceGroup ->
             vm.setIngredient(selectedId, productId, quantity, choiceGroup); showIngredientDialog = false
         }
+    }
+    ingredientToDelete?.let { ingredient ->
+        val productName = products.firstOrNull { it.id == ingredient.productId }?.name ?: "Товар №${ingredient.productId}"
+        AlertDialog(
+            onDismissRequest = { ingredientToDelete = null },
+            title = { Text("Удалить товар из состава?") },
+            text = { Text("Товар «$productName» будет удалён из состава позиции меню.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteIngredient(ingredient.menuPositionId, ingredient.productId)
+                    ingredientToDelete = null
+                }) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { ingredientToDelete = null }) { Text("Отмена") } },
+        )
     }
     positionToDelete?.let { position ->
         AlertDialog(
@@ -643,11 +662,11 @@ private fun DocumentScreen(
     onReport: ((Long) -> Unit)? = null,
     lines: @Composable () -> Unit,
 ) {
+    val canAddLine = selectedId != 0L && addEnabled
     RegisterFab(
         onFabChange = onFabChange,
-        visible = selectedId == 0L || addEnabled,
-        contentDescription = if (selectedId == 0L) "Добавить дату" else "Добавить запись",
-        onClick = if (selectedId == 0L) onCreate else onAddLine,
+        contentDescription = if (canAddLine) "Добавить запись" else "Добавить дату",
+        onClick = if (canAddLine) onAddLine else onCreate,
     )
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -683,7 +702,7 @@ private fun DocumentScreen(
 @Composable
 private fun RegisterFab(
     onFabChange: FabChange,
-    visible: Boolean = false,
+    visible: Boolean = true,
     contentDescription: String = "",
     icon: ImageVector = Icons.Default.Add,
     onClick: () -> Unit = {},
@@ -694,6 +713,32 @@ private fun RegisterFab(
         val action = if (visible) FabAction(contentDescription, icon) { currentOnClick() } else null
         onFabChange(owner, action)
         onDispose { onFabChange(owner, null) }
+    }
+}
+
+@Composable
+private fun IngredientCard(
+    name: String,
+    amount: String,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                Text(amount, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onEdit, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Изменить количество")
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Удалить из состава")
+            }
+        }
     }
 }
 
@@ -1016,18 +1061,23 @@ private fun BigDecimal.moneyInput(): String = setScale(2, RoundingMode.HALF_UP).
 private fun IngredientDialog(
     products: List<Product>,
     ingredients: List<MenuIngredient>,
+    initial: MenuIngredient? = null,
     onDismiss: () -> Unit,
     onSave: (Long, String, String?) -> Unit,
 ) {
-    var productId by remember { mutableLongStateOf(products.first().id) }
-    var quantity by remember { mutableStateOf("") }
-    var choiceGroup by remember { mutableStateOf<String?>(null) }
+    var productId by remember(initial) { mutableLongStateOf(initial?.productId ?: products.first().id) }
+    var quantity by remember(initial) { mutableStateOf(initial?.quantity.orEmpty()) }
+    var choiceGroup by remember(initial) { mutableStateOf(initial?.choiceGroup) }
     val groups = ingredients.groupBy { it.choiceGroup }.values
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Товар в составе") },
+        title = { Text(if (initial == null) "Товар в составе" else "Количество товара") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChoiceField("Товар", products, productId, { it.id }, { it.name }) { productId = it }
+            if (initial == null) {
+                ChoiceField("Товар", products, productId, { it.id }, { it.name }) { productId = it }
+            } else {
+                Text(products.firstOrNull { it.id == productId }?.name ?: "Товар №$productId")
+            }
             OutlinedTextField(
                 quantity,
                 { quantity = it },
@@ -1035,7 +1085,7 @@ private fun IngredientDialog(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
-            ChoiceField(
+            if (initial == null) ChoiceField(
                 label = "Использование",
                 values = listOf(null) + groups.map { it.first().choiceGroup },
                 selectedId = choiceGroup?.hashCode()?.toLong() ?: 0L,

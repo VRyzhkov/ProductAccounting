@@ -219,6 +219,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ))
     }
 
+    fun deleteIngredient(menuId: Long, productId: Long) = launchAction("Товар удалён из состава") {
+        dao.deleteIngredient(menuId, productId)
+    }
+
     fun createReceiptDocument() = launchAction("Дата прихода создана") {
         dao.insertReceiptDocument(ReceiptDocument(date = LocalDateTime.now().toString()))
     }
